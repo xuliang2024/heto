@@ -1,0 +1,68 @@
+name: heto-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: heto-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hetong_saas}
+      POSTGRES_USER: ${POSTGRES_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-postgres_local}
+      HETONG_APP_DB_USER: ${POSTGRES_APP_USER:-hetong_app}
+      HETONG_APP_DB_PASSWORD: ${POSTGRES_APP_PASSWORD:-hetong_app_secret}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - heto_pg_data:/var/lib/postgresql/data
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/01-init-app-role.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_ADMIN_USER:-postgres} -d ${POSTGRES_DB:-hetong_saas}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: heto-backend
+    restart: unless-stopped
+    environment:
+      APP_NAME: ${APP_NAME:-印契云 SaaS}
+      ENV: ${ENV:-development}
+      ADMIN_DATABASE_URL: postgresql+asyncpg://${POSTGRES_ADMIN_USER:-postgres}:${POSTGRES_ADMIN_PASSWORD:-postgres_local}@postgres:5432/${POSTGRES_DB:-hetong_saas}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_APP_USER:-hetong_app}:${POSTGRES_APP_PASSWORD:-hetong_app_secret}@postgres:5432/${POSTGRES_DB:-hetong_saas}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-change-this-jwt-secret-in-production-32bytes}
+      JWT_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES:-720}
+      MASTER_KEK_SECRET: ${MASTER_KEK_SECRET:-dev-change-this-master-kek-secret-in-production}
+      DOWNLOAD_SIGN_SECRET: ${DOWNLOAD_SIGN_SECRET:-dev-download-sign-secret}
+      DOWNLOAD_URL_TTL_SECONDS: ${DOWNLOAD_URL_TTL_SECONDS:-300}
+      STORAGE_ROOT: /data/storage
+      CONVERTER_DRIVER: ${CONVERTER_DRIVER:-libreoffice}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+    ports:
+      - "127.0.0.1:${API_PORT:-8010}:8000"
+    volumes:
+      - heto_storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  # 可选：自托管 OnlyOffice 文档转码引擎（如需启用，配合 CONVERTER_DRIVER=onlyoffice）
+  # onlyoffice:
+  #   image: onlyoffice/documentserver:latest
+  #   environment:
+  #     JWT_ENABLED: "false"
+  #   ports:
+  #     - "127.0.0.1:8080:80"
+
+volumes:
+  heto_pg_data:
+  heto_storage:

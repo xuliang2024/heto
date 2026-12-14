@@ -1,0 +1,193 @@
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+
+.ledger-panel {
+  container-type: inline-size;
+  border-radius: 12px;
+  border: 1px solid #e3e8f0;
+  background: white;
+  box-shadow: 0 2px 4px rgb(24 47 91 / 2.5%);
+}
+
+.ledger-panel > :last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
+.ledger-button {
+  @apply inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-[#dce2eb] bg-white px-3 text-[13px] font-medium text-slate-700 shadow-sm transition hover:border-blue-300 hover:text-blue-600 disabled:pointer-events-none disabled:opacity-50 sm:h-[38px] sm:px-4 sm:text-sm;
+}
+
+.ledger-button.ledger-primary {
+  @apply border-blue-600 bg-blue-600 text-white shadow-blue-600/15 hover:border-blue-700 hover:bg-blue-700;
+}
+
+.ledger-icon-button {
+  @apply inline-flex size-8 shrink-0 items-center justify-center rounded-md text-slate-500 transition hover:bg-slate-100 hover:text-blue-600 aria-expanded:bg-blue-50 aria-expanded:text-blue-600;
+}
+
+.ledger-link {
+  @apply inline-flex min-h-8 items-center whitespace-nowrap font-medium text-blue-600 hover:text-blue-800 hover:underline;
+}
+
+.ledger-option {
+  @apply flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50;
+}
+
+.ledger-table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: 13px;
+  color: #475569;
+  text-align: left;
+}
+
+.ledger-table[aria-busy="true"] {
+  opacity: .55;
+}
+
+.ledger-table tr {
+  border-top: 1px solid #ebeff5;
+}
+
+.ledger-table tbody tr:hover {
+  background-color: #f8faff;
+}
+
+.ledger-table th, .ledger-table td {
+  padding: 0 12px;
+}
+
+.ledger-table th {
+  position: sticky;
+  top: 64px;
+  z-index: 1;
+  box-shadow: 0 1px #ebeff5;
+  height: 44px;
+  background: #f7f9fc;
+  color: #5d6c82;
+  font-weight: 500;
+}
+
+.ledger-table td {
+  height: 72px;
+}
+
+.ledger-table :is(th, td):first-child {
+  padding-left: 24px;
+}
+
+.ledger-parties {
+  width: 22%;
+}
+
+.ledger-parties > div {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+
+.ledger-parties > div + div {
+  margin-top: 2px;
+}
+
+.ledger-parties > div > span {
+  display: inline-block;
+  margin-right: 7px;
+  width: 17px;
+  line-height: 17px;
+  border-radius: 4px;
+  color: #79889e;
+  background: #f0f3f8;
+  font-size: 11px;
+  text-align: center;
+  vertical-align: 1px;
+}
+
+.ledger-amount { width: 10.5%; }
+.ledger-status { width: 9.5%; }
+.ledger-updated { width: 14.5%; }
+.ledger-table .ledger-operation { width: 178px; padding-right: 16px; }
+
+.ledger-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ledger-actions .ledger-link + .ledger-link::before {
+  content: '';
+  height: 12px;
+  width: 1px;
+  margin-right: 12px;
+  background: #dee4ed;
+}
+
+@container (min-width: 1300px) {
+  .ledger-table .ledger-operation { width: 196px; }
+  .ledger-actions { gap: 16px; }
+  .ledger-actions .ledger-link + .ledger-link::before { margin-right: 16px; }
+}
+
+@container (max-width: 1060px) {
+  .ledger-table :is(th, td) { padding-inline: 8px; }
+  .ledger-table :is(th, td):first-child { padding-left: 16px; }
+  .ledger-table .ledger-operation { width: 158px; padding-right: 6px; }
+  .ledger-actions { gap: 8px; }
+  .ledger-actions .ledger-link + .ledger-link::before { margin-right: 8px; }
+  .ledger-status { width: 96px; }
+  .ledger-updated { width: 100px; }
+}
+
+@container (max-width: 859px) {
+  .ledger-table, .ledger-table tbody { display: block; }
+  .ledger-table thead { display: none; }
+  .ledger-table tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: 'name name status' 'parties parties parties' 'amount amount amount' 'updated actions actions';
+    align-items: center;
+    padding: 14px 16px 10px;
+  }
+  .ledger-table tr td[class] {
+    min-width: 0;
+    width: auto;
+    height: auto;
+    padding: 0;
+  }
+  .ledger-table tr td.ledger-name { grid-area: name; padding-right: 8px; }
+  .ledger-table tr .ledger-status { grid-area: status; justify-self: end; align-self: start; }
+  .ledger-table tr .ledger-parties { grid-area: parties; margin-top: 12px; }
+  .ledger-table tr .ledger-amount { grid-area: amount; margin-top: 6px; }
+  .ledger-table tr .ledger-amount div::before { content: '合同金额'; margin-right: 8px; color: #64748b; font-weight: 400; }
+  .ledger-table tr .ledger-updated { grid-area: updated; font-size: 12px; color: #64748b; margin-top: 8px; }
+  .ledger-table tr .ledger-operation { grid-area: actions; margin-top: 8px; justify-self: end; }
+  .ledger-actions .ledger-icon-button { height: 36px; }
+  .ledger-name button > span > span:first-child {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+
+@container (min-width: 580px) and (max-width: 859px) {
+  .ledger-table tr {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 140px;
+    grid-template-areas: 'name parties status' 'updated amount actions';
+    column-gap: 16px;
+    padding: 16px 20px 12px;
+  }
+  .ledger-table tr .ledger-parties { margin-top: 0; }
+  .ledger-table tr .ledger-status { align-self: center; }
+  .ledger-table tr td.ledger-updated { padding-left: 41px; }
+}
+
+@container (max-width: 320px) {
+  .ledger-table tr { padding-inline: 10px; }
+  .ledger-table tr .ledger-updated { font-size: 11px; }
+  .ledger-actions { gap: 5px; }
+}

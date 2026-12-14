@@ -1,0 +1,48 @@
+# secrets & local environment files
+.env
+.env.*
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+deploy/.env
+deploy/.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+!frontend/.env.production
+!deploy/production.env.example
+
+# Agent / local session state
+.workbuddy/
+.claude/
+.cursor/
+
+# Python runtimes & tests
+.venv/
+backend/.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+backend/.pytest_cache/
+.coverage
+htmlcov/
+
+# Local encrypted seals & contract storage (runtime data, never commit)
+backend/storage/
+storage/
+
+# Frontend dependencies, builds & wrangler local cache
+frontend/node_modules/
+frontend/dist/
+frontend/.wrangler/
+.wrangler/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
