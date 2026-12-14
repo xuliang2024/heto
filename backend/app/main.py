@@ -20,9 +20,11 @@ async def lifespan(_: FastAPI):
     yield
 
 
+APP_VERSION = "1.0.0"
+
 app = FastAPI(
     title=settings.APP_NAME,
-    version="0.1.0",
+    version=APP_VERSION,
     description="多租户 SaaS 合同与电子章管理系统（PostgreSQL RLS 隔离 + PyMuPDF 盖章与骑缝章引擎）",
     lifespan=lifespan,
 )
@@ -50,4 +52,9 @@ async def health():
         converter_name = resolve_converter().name
     except Exception:
         pass
-    return {"status": "ok", "app": settings.APP_NAME, "converter_driver": converter_name}
+    return {
+        "status": "ok",
+        "app": settings.APP_NAME,
+        "version": app.version,
+        "converter_driver": converter_name,
+    }

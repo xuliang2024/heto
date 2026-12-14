@@ -1,0 +1,15 @@
+{
+  "version": "v1.0.0",
+  "target": "all",
+  "status": "released",
+  "released_at": "2026-12-14T21:34:00+08:00",
+  "previous_tag": null,
+  "base_commit": "2332f1a",
+  "dirty": false,
+  "note": "首个开源版本发布：多租户 PostgreSQL FORCE RLS、印章加密抠图、可视化盖章与骑缝签发、不可变审计",
+  "checks": {
+    "backend_pytest": "passed",
+    "frontend_build": "passed"
+  },
+  "commits": []
+}

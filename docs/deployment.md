@@ -130,13 +130,21 @@ CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
 CLOUDFLARE_PAGES_PROJECT=heto
 ```
 
-日常发布命令：
+日常发布建议统一通过 [`scripts/release.py`](../scripts/release.py) 执行（内含并发锁、门禁校验、自动升版与打 Tag、先后端后前端核验、推送代码与 GitHub Release），完整 SOP 见 [`docs/release-process.md`](release-process.md)：
 
 ```bash
-# 发布后端
-bash deploy/deploy-backend.sh
+# 查看当前版本与待发布提交
+python3 scripts/release.py status --online
 
-# 发布前端
+# 一键发版上线（可选 frontend / backend / all / none，支持 --dry-run 预演）
+python3 scripts/release.py ship --bump patch --target frontend --note "本次更新说明"
+python3 scripts/release.py ship --bump minor --target all --note "本次更新说明"
+```
+
+如需脱离版本管理脚本单独调试底层部署脚本，仍可直接运行：
+
+```bash
+bash deploy/deploy-backend.sh
 bash deploy/deploy-frontend.sh
 ```
 

@@ -31,8 +31,13 @@ cd backend && .venv/bin/pytest -v tests/test_full_e2e.py
 cd frontend && npm run build
 ```
 
-## 发布纪律
+## 发布纪律（强制）
 
-- 前端静态站通过 `deploy/deploy-frontend.sh` 部署（需通过环境变量或 `.env.deploy.local` 提供 `CLOUDFLARE_ACCOUNT_ID`）。
-- 后端服务通过 `deploy/deploy-backend.sh` 同步并重建容器（需提供 `HETONG_SSH_HOST`，线上密钥仅保存在服务器 `/opt/hetong/.env`）。
-- 发布前务必先完成类型检查、构建与测试验证，并确认工作树中没有未清理的敏感或临时文件。
+所有正式发版与线上部署统一走唯一入口 **`scripts/release.py`**（流程细则见 [docs/release-process.md](docs/release-process.md)）：
+
+1. **先提交再发版**：发布前必须先将本次业务改动提交到 `main` 分支，保持工作区干净。
+2. **唯一发布入口与并发锁**：通过 `python3 scripts/release.py ship --bump patch|minor|major --target frontend|backend|all|none --note "..."` 执行发布；禁止绕过脚本手工混跑部署、手打 tag 或随意执行 `git push --tags`。
+3. **自动同步版本与先上后推**：脚本在 `flock` 独占锁内自动完成门禁校验、同步前后端版本号与 `CHANGELOG.md`、打附注 SemVer Tag、按「先后端后前端」顺序部署核验，核验通过后再推送 `main`、本次 Tag 并创建 GitHub Release；部署失败会自动回退本地未推送的版本提交与 Tag。
+4. **先看状态再操作**：发版前后各运行一次 `python3 scripts/release.py status`，确认无在途并发锁与未预期改动。
+5. **回滚走脚本**：应急回滚统一使用 `python3 scripts/release.py rollback --to <tag> --target <scope>`（基于临时 worktree，不破坏当前工作区）。
+6. **严禁敏感信息入库**：发布记录 `deployments/releases/*.json` 仅存脱敏元数据，本机发布参数统一写在 `.env.deploy.local`（已被 `.gitignore` 忽略）。

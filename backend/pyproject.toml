@@ -1,6 +1,6 @@
 [project]
 name = "hetong-saas-backend"
-version = "0.1.0"
+version = "1.0.0"
 description = "多租户 SaaS 合同与电子章管理系统后端（FastAPI + PostgreSQL RLS + PyMuPDF）"
 requires-python = ">=3.11"
 dependencies = [

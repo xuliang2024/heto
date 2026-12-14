@@ -131,8 +131,10 @@
 │   │   └── types/               前后端契约类型定义
 │   └── vite.config.ts
 ├── deploy/                      生产部署模板（Docker Compose / Nginx / PostgreSQL RLS 角色初始化）
-├── docs/                        技术架构文档、部署指南与产品截图
-├── scripts/                     本地环境自检与一键启动脚本
+├── deployments/releases/        脱敏发布与回滚记录台账（Git 归档）
+├── docs/                        技术架构文档、部署指南、发布流程与产品截图
+├── scripts/                     本地环境自检、一键启动与版本发布脚本（release.py）
+├── CHANGELOG.md                 语义化版本变更日志
 ├── docker-compose.yml           本地开发 / 一键自托管编排
 └── .env.example                 本地环境变量模板
 ```
@@ -210,6 +212,19 @@ cd backend
 
 测试覆盖：多租户鉴权、PostgreSQL RLS 底层隔离、印章抠图与 AES-256-GCM 密文校验、Word 上传转档与智能定位、双模式盖章与 25 页超长骑缝章、冻结阻断、审计日志防篡改触发器与跨企业授权流转。
 
+## 版本管理与上线发布
+
+项目采用统一语义化版本（SemVer：`vMAJOR.MINOR.PATCH`），所有发版、打 Tag、线上部署、推送代码与创建 GitHub Release 统一由 [`scripts/release.py`](scripts/release.py) 在仓库级并发锁内完成：
+
+```bash
+python3 scripts/release.py status --online                                       # 查看当前版本、待发布提交与发布锁
+python3 scripts/release.py ship --bump patch --target frontend --note "说明"      # 发版并上线前端（支持 --dry-run）
+python3 scripts/release.py ship --bump minor --target all --note "说明"           # 先后端后前端全量上线 + 推代码与 Tag
+python3 scripts/release.py rollback --to v1.0.0 --target all                     # 基于临时 worktree 应急回滚
+```
+
+完整的分支模型、提交规范、发版门禁、回滚演练与故障处理详见 [`docs/release-process.md`](docs/release-process.md)；变更历史见 [`CHANGELOG.md`](CHANGELOG.md)。
+
 ## Docker 一键运行与生产部署
 
 如希望直接通过容器启动完整后端（内置 LibreOffice 与中文字体）和数据库：
@@ -220,7 +235,7 @@ docker compose up -d --build
 curl http://127.0.0.1:8010/health
 ```
 
-生产环境配置（HTTPS 反向代理、密钥轮换注意事项、Cloudflare Pages 托管与发布脚本）详见 [`docs/deployment.md`](docs/deployment.md)。
+生产环境配置（HTTPS 反向代理、密钥轮换注意事项与 Cloudflare Pages 托管）详见 [`docs/deployment.md`](docs/deployment.md)。
 
 ## 文档
 
@@ -228,7 +243,9 @@ curl http://127.0.0.1:8010/health
 | --- | --- |
 | [`docs/technical-architecture.md`](docs/technical-architecture.md) | 系统拓扑、PostgreSQL FORCE RLS 隔离、印章信封加密、双模式盖章与不可变审计设计 |
 | [`docs/deployment.md`](docs/deployment.md) | 本地开发、Docker Compose 一键自托管与生产部署运维指南 |
-| [`AGENTS.md`](AGENTS.md) | 架构安全红线、验证命令与贡献者协作规范 |
+| [`docs/release-process.md`](docs/release-process.md) | 版本管理规范、一键发版上线流程、Tag/Release 推送与应急回滚指南 |
+| [`CHANGELOG.md`](CHANGELOG.md) | 语义化版本变更记录 |
+| [`AGENTS.md`](AGENTS.md) | 架构安全红线、验证命令与贡献者发布纪律 |
 
 ## 参与贡献
 
