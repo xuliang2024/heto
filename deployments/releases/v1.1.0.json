@@ -1,0 +1,20 @@
+{
+  "version": "v1.1.0",
+  "target": "none",
+  "status": "released",
+  "released_at": "2026-12-14T21:42:05+08:00",
+  "previous_tag": "v1.0.0",
+  "base_commit": "45509412412da93aeebe734af947e4c06225aac7",
+  "dirty": false,
+  "note": "新增语义化版本管理脚本、并发锁保护、自动 CHANGELOG/Tag/GitHub Release 推送与应急回滚 SOP",
+  "checks": {
+    "backend_compile": "passed",
+    "frontend_build": "passed"
+  },
+  "commits": [
+    {
+      "sha": "4550941",
+      "subject": "feat(release): 新增语义化版本管理、并发锁发布脚本与完整上线流程文档"
+    }
+  ]
+}
