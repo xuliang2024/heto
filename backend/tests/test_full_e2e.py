@@ -18,12 +18,14 @@ from app.core.security import decrypt_tenant_blob, sha256_hex
 from app.core.seed import seed_demo_data
 from app.core.storage import get_storage
 from app.main import app
+from app.services.anchor_locator import extract_pdf_metadata_and_anchors
 from app.services.pdf_stamper import (
     SealImageInput,
     SeamInstruction,
     StampInstruction,
     apply_stamps_to_pdf,
     has_multiply_blend_mode,
+    normalize_pdf_pages,
 )
 from app.services.sample_factory import build_sample_contract_docx
 from app.services.seal_extractor import generate_demo_seal_png
@@ -365,33 +367,185 @@ async def test_05_edge_cases_rotated_pdf_and_long_25page_seam():
     seal_png = generate_demo_seal_png("星云智联科技有限公司", "合同专用章", "contract")
     seal_in = SealImageInput(seal_id="s1", png_bytes=seal_png, width_mm=42.0, height_mm=42.0)
 
-    # 1. 带 90° 旋转的横向 PDF 归一化坐标落章测试
-    rot_doc = pymupdf.open()
-    page = rot_doc.new_page(width=595, height=842)
-    page.set_rotation(90)
-    rot_bytes = rot_doc.tobytes()
-    rot_doc.close()
+    # 1. 带 90°/180°/270° 旋转、父节点继承旋转、非零 MediaBox/CropBox 与批注的像素级无损规范化测试
+    def _build_oriented_doc(mediabox, rot: int, cropbox=None, inherit_rot: bool = False) -> bytes:
+        x0, y0, x1, y1 = mediabox
+        d = pymupdf.open()
+        p = d.new_page(width=x1 - x0, height=y1 - y0)
+        if x0 != 0 or y0 != 0:
+            d.xref_set_key(p.xref, "MediaBox", f"[{x0} {y0} {x1} {y1}]")
+            tmp = d.tobytes()
+            d.close()
+            d = pymupdf.open(stream=tmp, filetype="pdf")
+            p = d[0]
+        r = p.rect
+        # 在未旋转坐标系四个象限画不同色块 + 文字 + Ink 批注
+        p.draw_rect(pymupdf.Rect(r.x0 + 30, r.y0 + 30, r.x0 + 110, r.y0 + 70), color=(0.1, 0.3, 0.9), fill=(0.1, 0.3, 0.9))
+        p.draw_rect(pymupdf.Rect(r.x1 - 110, r.y1 - 70, r.x1 - 30, r.y1 - 30), color=(0.1, 0.7, 0.2), fill=(0.1, 0.7, 0.2))
+        p.insert_text((r.x0 + r.width * 0.4, r.y0 + r.height * 0.5), "ROTATED-CONTRACT", fontsize=16, color=(0, 0, 0))
+        p.add_ink_annot([[(r.x0 + 120, r.y0 + 160), (r.x0 + 200, r.y0 + 180), (r.x0 + 260, r.y0 + 150)]])
+        if cropbox is not None:
+            d.xref_set_key(p.xref, "CropBox", f"[{cropbox[0]} {cropbox[1]} {cropbox[2]} {cropbox[3]}]")
+        raw = d.tobytes()
+        d.close()
 
-    stamped_rot, meta_rot = apply_stamps_to_pdf(
-        rot_bytes,
-        stamps=[StampInstruction(seal=seal_in, page=1, cx_ratio=0.5, cy_ratio=0.5, angle_deg=-5.0)],
+        d2 = pymupdf.open(stream=raw, filetype="pdf")
+        if rot:
+            if inherit_rot:
+                d2.xref_set_key(d2[0].xref, "Rotate", "null")
+                parent_ref = int(d2.xref_get_key(d2[0].xref, "Parent")[1].split()[0])
+                d2.xref_set_key(parent_ref, "Rotate", str(rot))
+            else:
+                d2[0].set_rotation(rot)
+        out_b = d2.tobytes()
+        d2.close()
+        return out_b
+
+    for case_name, mb, rot, cb, inh in [
+        ("landscape_rot90", (0, 0, 842, 595), 90, None, False),
+        ("landscape_rot180", (0, 0, 842, 595), 180, None, False),
+        ("landscape_rot270", (0, 0, 842, 595), 270, None, False),
+        ("portrait_rot90", (0, 0, 595, 842), 90, None, False),
+        ("inherited_rot270", (0, 0, 842, 595), 270, None, True),
+        ("nonzero_mb_crop_rot270", (100, 200, 942, 795), 270, (140, 230, 900, 760), False),
+    ]:
+        case_bytes = _build_oriented_doc(mb, rot, cropbox=cb, inherit_rot=inh)
+        ref_doc = pymupdf.open(stream=case_bytes, filetype="pdf")
+        ref_pix = ref_doc[0].get_pixmap(dpi=72, annots=True)
+        ref_arr = np.frombuffer(ref_pix.samples, dtype=np.uint8).reshape(ref_pix.height, ref_pix.width, ref_pix.n)
+        ref_doc.close()
+
+        norm_doc = normalize_pdf_pages(case_bytes, bake_annots=True)
+        assert norm_doc[0].rotation == 0, f"{case_name} 规范化后 rotation 应为 0"
+        norm_pix = norm_doc[0].get_pixmap(dpi=72, annots=True)
+        norm_arr = np.frombuffer(norm_pix.samples, dtype=np.uint8).reshape(norm_pix.height, norm_pix.width, norm_pix.n)
+        assert norm_arr.shape == ref_arr.shape, f"{case_name} 尺寸不一致: {norm_arr.shape} vs {ref_arr.shape}"
+        max_diff = int(np.max(np.abs(ref_arr.astype(int) - norm_arr.astype(int))))
+        assert max_diff == 0, f"{case_name} 规范化前后像素偏差非零: max_diff={max_diff}"
+        norm_doc.close()
+
+    # 2. 高度仿真“2页横向扫描件 + /Rotate 270 竖版合同”在 flattened_image 与 vector_overlay 双模式下的盖章与骑缝章测试
+    from PIL import ImageDraw
+
+    portrait_scan = Image.new("RGB", (595, 842), (255, 255, 255))
+    drw = ImageDraw.Draw(portrait_scan)
+    # 视觉顶部蓝色合同标题条（旧 BUG 会把顶部 247pt 裁切丢失）
+    drw.rectangle([40, 30, 555, 110], fill=(20, 80, 220))
+    # 视觉底部绿色页脚条（旧 BUG 会在底部产生 247pt 纯白空白）
+    drw.rectangle([40, 760, 555, 810], fill=(20, 170, 60))
+    # 将正向竖图顺时针转 90° 存为底层横向扫描图，并配合 /Rotate 270 显示为正向竖版
+    landscape_buf = BytesIO()
+    portrait_scan.rotate(-90, expand=True).save(landscape_buf, format="JPEG", quality=95)
+    landscape_jpg = landscape_buf.getvalue()
+
+    scan_doc = pymupdf.open()
+    for pno in range(2):
+        sp = scan_doc.new_page(width=842, height=595)
+        sp.insert_image(sp.rect, stream=landscape_jpg)
+        # 在未旋转坐标系中对应视觉右下角区域写入文本，验证锚点坐标提取是否落在视觉象限
+        sp.insert_text((180, 440), f"乙方盖章区 P{pno + 1}", fontsize=14, fontname="china-s", color=(0, 0, 0))
+    scan_raw = scan_doc.tobytes()
+    scan_doc.close()
+
+    rot_scan_doc = pymupdf.open(stream=scan_raw, filetype="pdf")
+    for sp in rot_scan_doc:
+        sp.set_rotation(270)
+    rot_scan_bytes = rot_scan_doc.tobytes()
+    rot_scan_doc.close()
+
+    # 校验旋转页锚点定位：视觉尺寸应为 595x842，文本块坐标须在 [0, 1] 范围内且与视觉位置吻合
+    rot_anchors = extract_pdf_metadata_and_anchors(rot_scan_bytes)
+    assert rot_anchors["page_count"] == 2
+    assert rot_anchors["page_dimensions"][0]["width_pt"] == 595.0
+    assert rot_anchors["page_dimensions"][0]["height_pt"] == 842.0
+    assert rot_anchors["page_dimensions"][0]["rotation"] == 270
+    p1_blk = next(b for b in rot_anchors["blocks_by_page"][0] if "乙方盖章区" in b["text"])
+    assert 0.0 <= p1_blk["x0"] < p1_blk["x1"] <= 1.0
+    assert 0.0 <= p1_blk["y0"] < p1_blk["y1"] <= 1.0
+    # 未旋转 (x=180, y=440) 在 842x595 经 /Rotate 270（逆时针 90°）后，视觉位于右侧下方 (cx≈0.74, cy≈0.75)
+    assert 0.65 < p1_blk["cx"] < 0.85, f"旋转页锚点 cx 错位: {p1_blk}"
+    assert 0.65 < p1_blk["cy"] < 0.88, f"旋转页锚点 cy 错位: {p1_blk}"
+
+    for mode in ("flattened_image", "vector_overlay"):
+        stamped_rot, meta_rot = apply_stamps_to_pdf(
+            rot_scan_bytes,
+            stamps=[StampInstruction(seal=seal_in, page=2, cx_ratio=0.5, cy_ratio=0.5, angle_deg=-5.0)],
+            seam=SeamInstruction(enabled=True, seal=seal_in, side="right", y_ratio=0.36),
+            output_mode=mode,
+            dpi=150,
+        )
+        assert meta_rot["page_count"] == 2
+        if mode == "vector_overlay":
+            assert has_multiply_blend_mode(stamped_rot)
+
+        chk = pymupdf.open(stream=stamped_rot, filetype="pdf")
+        for pidx, page in enumerate(chk):
+            assert page.rotation == 0
+            # 经 /Rotate 270 规范化后应严格为竖版 595 x 842
+            assert page.rect.height > page.rect.width
+            assert abs(page.rect.width - 595.0) < 1.0 and abs(page.rect.height - 842.0) < 1.0
+
+            pix = page.get_pixmap(dpi=72)
+            arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
+
+            # 顶部蓝色标题条必须存在且未被裁切
+            top_bar = arr[40:100, 100:490, :3]
+            blue_px = int(np.sum((top_bar[:, :, 2].astype(int) - top_bar[:, :, 0].astype(int)) > 100))
+            assert blue_px > 10000, f"[{mode}] P{pidx + 1} 顶部标题区域被裁切或方向错乱: blue_px={blue_px}"
+
+            # 底部绿色页脚条必须存在（证明底部没有出现 247pt 大白边）
+            bottom_bar = arr[765:805, 100:490, :3]
+            green_px = int(np.sum((bottom_bar[:, :, 1].astype(int) - bottom_bar[:, :, 0].astype(int)) > 80))
+            assert green_px > 8000, f"[{mode}] P{pidx + 1} 底部页脚区域缺失或方向错乱: green_px={green_px}"
+
+            # 右侧边缘 36% 高度附近必须命中骑缝红章
+            seam_cy = int(round(0.36 * pix.height))
+            seam_patch = arr[seam_cy - 60 : seam_cy + 60, pix.width - 70 : pix.width, :3]
+            seam_red = int(np.sum((seam_patch[:, :, 0].astype(int) - seam_patch[:, :, 1].astype(int)) > 80))
+            assert seam_red > 150, f"[{mode}] P{pidx + 1} 右侧骑缝章未命中预期位置: seam_red={seam_red}"
+
+            # 第 2 页正中心必须命中正章
+            if pidx == 1:
+                cy, cx = pix.height // 2, pix.width // 2
+                center_patch = arr[cy - 55 : cy + 55, cx - 55 : cx + 55, :3]
+                center_red = int(np.sum((center_patch[:, :, 0].astype(int) - center_patch[:, :, 1].astype(int)) > 80))
+                assert center_red > 250, f"[{mode}] 第2页正中心未命中正章: center_red={center_red}"
+        chk.close()
+
+    # 3. 非平衡内容流（无外层 q/Q）叠加正片叠底回归测试：印章位置不飘移且不破坏原页图形状态栈
+    unb_doc = pymupdf.open()
+    up = unb_doc.new_page(width=595, height=842)
+    up.insert_text((50, 80), "UNBALANCED-STREAM", fontsize=14)
+    unb_raw = unb_doc.tobytes()
+    unb_doc.close()
+
+    unb_edit = pymupdf.open(stream=unb_raw, filetype="pdf")
+    cxref = unb_edit[0].get_contents()[0]
+    unb_edit.update_stream(cxref, b"0.8 0 0 0.8 10 20 cm\nBT\n1 0 0 1 50 760 Tm\n/helv 14 Tf [<4869>]TJ\nET\n")
+    unb_bytes = unb_edit.tobytes()
+    unb_edit.close()
+
+    stamped_unb, _ = apply_stamps_to_pdf(
+        unb_bytes,
+        stamps=[StampInstruction(seal=seal_in, page=1, cx_ratio=0.5, cy_ratio=0.5, angle_deg=0.0)],
         seam=None,
         output_mode="vector_overlay",
     )
-    assert meta_rot["page_count"] == 1
-    chk = pymupdf.open(stream=stamped_rot, filetype="pdf")
-    # 旋转 90° 后视觉宽高应为横向 842 x 595
-    assert chk[0].rect.width > chk[0].rect.height
-    pix = chk[0].get_pixmap(dpi=100)
-    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, pix.n)
-    # 检查中心区域确实存在红章像素（证明未因旋转而跑偏到角落）
-    cy, cx = pix.height // 2, pix.width // 2
-    center_patch = arr[cy - 40 : cy + 40, cx - 40 : cx + 40, :3]
-    red_pixels = np.sum((center_patch[:, :, 0].astype(int) - center_patch[:, :, 1].astype(int)) > 80)
-    assert red_pixels > 200, f"旋转页中心未命中红章像素: {red_pixels}"
-    chk.close()
+    assert has_multiply_blend_mode(stamped_unb)
+    chk_unb = pymupdf.open(stream=stamped_unb, filetype="pdf")
+    # 校验每个内容流中 /GSSealMul 仅出现在印章绘制流，不包裹独立 q/Q 包装流
+    for stream_xref in chk_unb[0].get_contents():
+        sraw = chk_unb.xref_stream(stream_xref)
+        if b"/GSSealMul" in sraw:
+            assert b"Do" in sraw, f"非印章包装流被误注入 /GSSealMul: {sraw!r}"
+    pix_unb = chk_unb[0].get_pixmap(dpi=100)
+    arr_unb = np.frombuffer(pix_unb.samples, dtype=np.uint8).reshape(pix_unb.height, pix_unb.width, pix_unb.n)
+    uy, ux = pix_unb.height // 2, pix_unb.width // 2
+    unb_patch = arr_unb[uy - 55 : uy + 55, ux - 55 : ux + 55, :3]
+    assert int(np.sum((unb_patch[:, :, 0].astype(int) - unb_patch[:, :, 1].astype(int)) > 80)) > 200
+    chk_unb.close()
 
-    # 2. 25 页超长合同分组循环骑缝章测试（group_size=12 -> 3 组：12 + 12 + 1）
+    # 4. 25 页超长合同分组循环骑缝章测试（group_size=12 -> 3 组：12 + 12 + 1）
     long_doc = pymupdf.open()
     for i in range(25):
         p = long_doc.new_page(width=595, height=842)

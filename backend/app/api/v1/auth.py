@@ -4,7 +4,7 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials
 import jwt
-from sqlalchemy import select
+from sqlalchemy import case, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_public_db
@@ -36,11 +36,17 @@ def is_tenant_profile_completed(tenant: Tenant) -> bool:
 
 
 async def _load_memberships(db: AsyncSession, user_id: uuid.UUID) -> list[TenantMembershipOut]:
+    role_order = case(
+        (TenantMember.role == "owner", 0),
+        (TenantMember.role == "admin", 1),
+        (TenantMember.role == "operator", 2),
+        else_=3,
+    )
     stmt = (
         select(Tenant, TenantMember)
         .join(TenantMember, TenantMember.tenant_id == Tenant.id)
         .where(TenantMember.user_id == user_id, TenantMember.status == "active")
-        .order_by(Tenant.created_at.asc())
+        .order_by(Tenant.created_at.asc(), role_order.asc(), Tenant.id.asc())
     )
     rows = (await db.execute(stmt)).all()
     result: list[TenantMembershipOut] = []

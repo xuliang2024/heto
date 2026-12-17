@@ -100,22 +100,43 @@ def _inject_multiply_blend_mode(doc: pymupdf.Document, page: pymupdf.Page, inser
         doc.update_stream(cxref, wrapped)
 
 
-def _normalize_page_rotations(pdf_bytes: bytes) -> pymupdf.Document:
+def normalize_pdf_pages(pdf_bytes: bytes, *, bake_annots: bool = True) -> pymupdf.Document:
     """
-    若源 PDF 存在带 /Rotate (90/180/270) 的页面，先通过 show_pdf_page 规范化为 rotation=0 的标准视觉坐标系，
-    彻底消除旋转页与 CropBox 偏移引起的落章飘移问题。
+    若源 PDF 存在带 /Rotate (90/180/270)、非零 MediaBox 原点或 CropBox != MediaBox 的页面，
+    先烘焙批注/表单（可选），再按视觉尺寸与原始旋转角度规范化为 rotation=0 的标准零原点坐标系，
+    彻底消除旋转页与 CropBox 偏移引起的方向错乱、页面裁切与落章飘移问题。
     """
     src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    needs_norm = any(page.rotation != 0 or page.cropbox != page.mediabox for page in src)
+    needs_norm = any(
+        (int(page.rotation) % 360) != 0
+        or page.cropbox != page.mediabox
+        or page.mediabox.x0 != 0
+        or page.mediabox.y0 != 0
+        for page in src
+    )
     if not needs_norm:
         return src
 
+    if bake_annots and hasattr(src, "bake"):
+        if any(page.first_annot is not None or page.first_widget is not None for page in src):
+            src.bake(annots=True, widgets=True)
+
     out = pymupdf.open()
-    for idx, page in enumerate(src):
-        vis_rect = page.rect
-        new_page = out.new_page(width=vis_rect.width, height=vis_rect.height)
-        new_page.show_pdf_page(new_page.rect, src, idx)
-    src.close()
+    try:
+        for idx, page in enumerate(src):
+            orig_rot = int(page.rotation) % 360
+            vis_rect = page.rect
+            if orig_rot:
+                # 先将源页旋转归零，使 show_pdf_page 取到准确的未旋转 CropBox 坐标与完整矩阵，
+                # 再以 rotate=-orig_rot（PDF 逆时针 -orig_rot == 视觉顺时针 orig_rot）无损还原视觉方向。
+                page.set_rotation(0)
+            new_page = out.new_page(width=vis_rect.width, height=vis_rect.height)
+            new_page.show_pdf_page(new_page.rect, src, idx, rotate=-orig_rot)
+    except Exception:
+        out.close()
+        raise
+    finally:
+        src.close()
     return out
 
 
@@ -157,19 +178,28 @@ def apply_stamps_to_pdf(
     - 常规与超长文档分组骑缝切片
     - 支持 vector_overlay（保留文字层）与 flattened_image（防篡改防抠章）双模式
     """
-    doc = _normalize_page_rotations(pdf_bytes)
+    doc = normalize_pdf_pages(pdf_bytes, bake_annots=True)
     try:
         total_pages = len(doc)
         if total_pages == 0:
             raise ValueError("PDF 文档页数为 0，无法盖章")
 
         page_new_contents: dict[int, list[int]] = {i: [] for i in range(total_pages)}
+        wrapped_pages: set[int] = set()
+
+        def _ensure_wrapped(page_idx: int, page: pymupdf.Page) -> None:
+            if page_idx not in wrapped_pages:
+                # 先确保原页面内容流图形状态平衡，防止 insert_image 自动补插的 q/Q 包装流混入印章内容流
+                page.wrap_contents()
+                wrapped_pages.add(page_idx)
 
         # 1. 施加正章
         for inst in stamps:
             if inst.page < 1 or inst.page > total_pages:
                 raise ValueError(f"盖章页码 {inst.page} 超出文档范围（1..{total_pages}）")
-            page = doc[inst.page - 1]
+            page_idx = inst.page - 1
+            page = doc[page_idx]
+            _ensure_wrapped(page_idx, page)
             before_xrefs = set(page.get_contents())
 
             rot_png, sw_scale, sh_scale = _prepare_rotated_seal(inst.seal.png_bytes, inst.angle_deg)
@@ -188,7 +218,7 @@ def apply_stamps_to_pdf(
 
             after_xrefs = page.get_contents()
             added = [x for x in after_xrefs if x not in before_xrefs]
-            page_new_contents[inst.page - 1].extend(added)
+            page_new_contents[page_idx].extend(added)
 
         # 2. 施加多页骑缝章（支持超长文档自动分组循环）
         seam_meta = {"enabled": False, "groups": 0, "sliced_pages": 0}
@@ -219,6 +249,7 @@ def apply_stamps_to_pdf(
 
                     for page_idx, slice_png in zip(grp, slices):
                         page = doc[page_idx]
+                        _ensure_wrapped(page_idx, page)
                         before_xrefs = set(page.get_contents())
                         cy_pt = seam.y_ratio * page.rect.height
                         y0 = cy_pt - full_h_pt / 2.0

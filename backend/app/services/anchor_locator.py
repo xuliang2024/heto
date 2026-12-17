@@ -3,6 +3,8 @@ from typing import Any
 
 import pymupdf
 
+from app.services.pdf_stamper import normalize_pdf_pages
+
 SIGN_CONTEXT_KEYWORDS = (
     "公司盖章",
     "盖章",
@@ -20,14 +22,32 @@ SIGN_CONTEXT_KEYWORDS = (
 
 
 def extract_pdf_metadata_and_anchors(pdf_bytes: bytes) -> dict[str, Any]:
-    """抽取 PDF 每页视觉尺寸与归一化文本块坐标（支持带旋转/裁切框的 PDF）。"""
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    """抽取 PDF 每页视觉尺寸与归一化文本块坐标（支持带旋转/裁切框/非零 MediaBox 的 PDF）。"""
+    raw_doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        orig_rotations = [int(p.rotation) % 360 for p in raw_doc]
+        needs_norm = any(
+            orig_rotations[i] != 0
+            or p.cropbox != p.mediabox
+            or p.mediabox.x0 != 0
+            or p.mediabox.y0 != 0
+            for i, p in enumerate(raw_doc)
+        )
+        if needs_norm:
+            raw_doc.close()
+            doc = normalize_pdf_pages(pdf_bytes, bake_annots=False)
+        else:
+            doc = raw_doc
+    except Exception:
+        raw_doc.close()
+        raise
+
     try:
         pages_meta: list[dict[str, Any]] = []
         blocks_by_page: list[list[dict[str, Any]]] = []
 
         for idx, page in enumerate(doc):
-            rect = page.rect  # PyMuPDF 自动反映旋转后的视觉有效矩形
+            rect = page.rect  # 已归一化为 rotation=0 的视觉有效矩形
             w = float(rect.width) or 595.28
             h = float(rect.height) or 841.89
             pages_meta.append(
@@ -35,7 +55,7 @@ def extract_pdf_metadata_and_anchors(pdf_bytes: bytes) -> dict[str, Any]:
                     "page": idx + 1,
                     "width_pt": round(w, 2),
                     "height_pt": round(h, 2),
-                    "rotation": int(page.rotation),
+                    "rotation": orig_rotations[idx],
                 }
             )
 
