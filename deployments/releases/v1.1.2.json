@@ -1,0 +1,21 @@
+{
+  "version": "v1.1.2",
+  "target": "all",
+  "status": "released",
+  "released_at": "2026-12-17T14:38:38+08:00",
+  "previous_tag": "v1.1.1",
+  "base_commit": "16ee74b89ea0c0dbb9ae9533789ec7f1737cb470",
+  "dirty": false,
+  "note": "支持旧版 Word .doc 合同上传转档，并优化拖拽上传兼容性与错误提示展示",
+  "checks": {
+    "backend_compile": "passed",
+    "backend_pytest": "passed",
+    "frontend_build": "passed"
+  },
+  "commits": [
+    {
+      "sha": "16ee74b",
+      "subject": "fix(contracts): 支持旧版 Word .doc 合同上传转档并优化拖拽上传体验"
+    }
+  ]
+}
