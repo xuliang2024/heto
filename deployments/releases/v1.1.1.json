@@ -1,0 +1,20 @@
+{
+  "version": "v1.1.1",
+  "target": "backend",
+  "status": "released",
+  "released_at": "2026-12-17T11:28:04+08:00",
+  "previous_tag": "v1.1.0",
+  "base_commit": "0d443e292dd047fcc11c0045ad0a5d6851605ad8",
+  "dirty": false,
+  "note": "修复带旋转标记或裁切框的 PDF 盖章后方向错乱与裁切问题，并同步修正旋转页锚点定位",
+  "checks": {
+    "backend_compile": "passed",
+    "backend_pytest": "passed"
+  },
+  "commits": [
+    {
+      "sha": "0d443e2",
+      "subject": "fix(stamper): 修复带 /Rotate 旋转页与 CropBox 的 PDF 盖章方向错乱与裁切问题"
+    }
+  ]
+}
