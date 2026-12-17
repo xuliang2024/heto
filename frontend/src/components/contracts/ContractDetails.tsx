@@ -22,7 +22,7 @@ export function StatusBadge({ status }: { status: ContractItem['status'] }) {
 
 export function FileIcon({ file }: { file?: ContractFileItem }) {
   if (!file) return <FileText className="size-7 shrink-0 text-slate-400" />;
-  const word = /\.docx$/i.test(file.original_filename);
+  const word = /\.docx?$/i.test(file.original_filename);
   return (
     <svg viewBox="0 0 32 36" className="w-[29px] shrink-0" role="img" aria-label={word ? 'Word' : 'PDF'}>
       <path d="M7 1.5h12L29 11v20.5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-27a3 3 0 0 1 3-3Z" fill={word ? '#e8f1ff' : '#fff0ee'} stroke={word ? '#c9ddff' : '#ffd5d0'} />

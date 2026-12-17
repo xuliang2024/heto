@@ -68,7 +68,7 @@ const FAQ_ITEMS: FaqItem[] = [
     a: '完全不会。印契云的规则预放引擎基于本地 PyMuPDF 从末页倒序扫描签章锚点词（如“甲方（盖章）”“签章处”），几十毫秒内即可给出推荐落章坐标，零 AI 调用费用，合同原文全程不出您部署的服务器。',
   },
   {
-    q: '直接上传 Word（.docx）合同可以盖章吗？原件会被覆盖吗？',
+    q: '直接上传 Word（.doc / .docx）合同可以盖章吗？原件会被覆盖吗？',
     a: '支持直接上传 Word 与 PDF。系统内置多策略转档适配器（CloudConverter / OnlyOffice / LibreOffice / LocalChrome）自动生成定版 PDF，并完整留存「上传原件 → 定版 PDF → 已盖章成品」三阶段文件及各自 SHA-256 指纹，任何阶段都不会互相覆盖。',
   },
   {
@@ -428,7 +428,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ session, onEnterConsol
                   </span>
                 </div>
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-3 flex items-center justify-between gap-1.5 font-mono text-[11px] text-slate-700">
-                  <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5">DOCX</span>
+                  <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5">DOC / DOCX</span>
                   <span className="text-slate-400">→</span>
                   <span className="rounded bg-white border border-slate-200 px-1.5 py-0.5">定版 PDF</span>
                   <span className="text-slate-400">→</span>

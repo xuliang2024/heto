@@ -34,6 +34,12 @@ import {
 import { api, resolveApiUrl } from '../api/client';
 import type { ContractItem, PlacedStamp, SealItem, SeamConfig, StampResultResp } from '../types/api';
 import { UploadContractDialog } from './contracts/UploadContractDialog';
+import {
+  CONTRACT_ACCEPT,
+  extractDroppedFile,
+  isFileDragEvent,
+  setSafeCopyDropEffect,
+} from './contracts/contractData';
 import { PdfPageCanvas, SEAL_DRAG_MIME } from './PdfPageCanvas';
 import { BottomSheet, ConfirmDialog, ModalPortal, ToggleSwitch, useToast } from './ui/Feedback';
 
@@ -444,7 +450,7 @@ export const StampStudio: React.FC<Props> = ({
   }
 
   function handleEmptyDragEnter(e: React.DragEvent) {
-    if (isViewer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    if (isViewer || !isFileDragEvent(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     emptyDragDepthRef.current += 1;
@@ -452,14 +458,14 @@ export const StampStudio: React.FC<Props> = ({
   }
 
   function handleEmptyDragOver(e: React.DragEvent) {
-    if (isViewer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    if (isViewer || !isFileDragEvent(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
-    e.dataTransfer.dropEffect = 'copy';
+    setSafeCopyDropEffect(e.dataTransfer);
   }
 
   function handleEmptyDragLeave(e: React.DragEvent) {
-    if (isViewer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    if (isViewer || !isFileDragEvent(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     emptyDragDepthRef.current = Math.max(0, emptyDragDepthRef.current - 1);
@@ -467,13 +473,17 @@ export const StampStudio: React.FC<Props> = ({
   }
 
   function handleEmptyDrop(e: React.DragEvent) {
-    if (isViewer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+    if (isViewer || !isFileDragEvent(e.dataTransfer)) return;
     e.preventDefault();
     e.stopPropagation();
     emptyDragDepthRef.current = 0;
     setEmptyDragging(false);
-    const file = e.dataTransfer.files?.[0] || null;
-    if (file) openUploadDialog(file);
+    const file = extractDroppedFile(e.dataTransfer);
+    if (file) {
+      openUploadDialog(file);
+    } else {
+      showToast('未能读取拖入的文件，请先保存到本地后再上传或点击选择合同文件', 'warning');
+    }
   }
 
   const uploadDialog = showUpload ? (
@@ -538,7 +548,7 @@ export const StampStudio: React.FC<Props> = ({
             <input
               ref={emptyFileInputRef}
               type="file"
-              accept=".docx,.pdf"
+              accept={CONTRACT_ACCEPT}
               onChange={e => {
                 const f = e.target.files?.[0] || null;
                 if (f) openUploadDialog(f);
@@ -583,6 +593,9 @@ export const StampStudio: React.FC<Props> = ({
                 )}
               </p>
               <div className="flex items-center gap-1.5 mt-2.5">
+                <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 text-[11px] font-medium font-mono">
+                  DOC
+                </span>
                 <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 text-[11px] font-medium font-mono">
                   DOCX
                 </span>

@@ -1,6 +1,9 @@
 import base64
 from io import BytesIO
 from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 import uuid
 
 from cryptography.exceptions import InvalidTag
@@ -1662,3 +1665,103 @@ async def test_12_cross_tenant_subaccount_authorization_and_switching(client: As
     hw_members = (await client.get("/api/v1/enterprise/members", headers=h_yang)).json()
     sub_hw_member = next(m for m in hw_members if m["email"] == sub_email)
     assert (await client.delete(f"/api/v1/enterprise/members/{sub_hw_member['member_id']}", headers=h_yang)).status_code == 204
+
+
+def _build_real_legacy_doc_bytes() -> bytes:
+    """使用本机 soffice 或 macOS textutil 将样本 .docx 转为真实 OLE2 二进制 .doc。"""
+    docx_bytes = build_sample_contract_docx(contract_no="TESTDOC20261217")
+    with tempfile.TemporaryDirectory(prefix="hetong_test_doc_") as tmp:
+        tmp_dir = Path(tmp)
+        src = tmp_dir / "sample.docx"
+        src.write_bytes(docx_bytes)
+        out = tmp_dir / "sample.doc"
+        soffice = shutil.which("soffice")
+        textutil = shutil.which("textutil")
+        if soffice:
+            subprocess.run(
+                [soffice, "--headless", "--nologo", "--nofirststartwizard", "--convert-to", "doc", "--outdir", str(tmp_dir), str(src)],
+                check=True,
+                capture_output=True,
+            )
+        elif textutil:
+            subprocess.run(
+                [textutil, "-convert", "doc", "-output", str(out), str(src)],
+                check=True,
+                capture_output=True,
+            )
+        else:
+            pytest.skip("当前环境未安装 soffice 或 textutil，跳过二进制 .doc 生成测试")
+        raw = out.read_bytes()
+        assert raw.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+        return raw
+
+
+@pytest.mark.asyncio
+async def test_13_legacy_doc_upload_conversion_and_validation(client: AsyncClient):
+    wen = await _login(client, "demo@xingyun.example")
+    headers = _auth_header(wen["access_token"])
+
+    # 1. 伪造 .doc 魔数与非法扩展名拦截
+    fake_doc = await client.post(
+        "/api/v1/contracts/upload",
+        headers=headers,
+        files={"file": ("evil.doc", b"not-a-valid-doc", "application/msword")},
+    )
+    assert fake_doc.status_code == 400
+
+    bad_ext = await client.post(
+        "/api/v1/contracts/upload",
+        headers=headers,
+        files={"file": ("notes.txt", b"plain text", "text/plain")},
+    )
+    assert bad_ext.status_code == 400
+    assert ".doc" in bad_ext.json()["detail"]
+
+    created_ids: list[str] = []
+    try:
+        # 2. 上传真实二进制 OLE2 .doc 合同并定版为 PDF
+        doc_bytes = _build_real_legacy_doc_bytes()
+        up_doc = await client.post(
+            "/api/v1/contracts/upload",
+            headers=headers,
+            files={"file": ("旧版格式销售合同.doc", doc_bytes, "application/msword")},
+            data={"title": "旧版格式销售合同", "sync_convert": "true"},
+        )
+        assert up_doc.status_code == 201, up_doc.text
+        c_doc = up_doc.json()
+        created_ids.append(c_doc["id"])
+        assert c_doc["status"] == "ready", c_doc.get("error_message")
+        assert c_doc["page_count"] >= 1
+        pdf_file = next(f for f in c_doc["files"] if f["stage"] == "converted_pdf")
+        dl = await client.get(pdf_file["download_url"])
+        assert dl.status_code == 200 and dl.content.startswith(b"%PDF")
+
+        # 3. 上传常见 OA/ERP 导出的 RTF 伪 .doc 合同
+        rtf_bytes = br"{\rtf1\ansi\deff0 {\fonttbl {\f0 Arial;}} \f0\fs24 Legacy RTF Contract Party A and Party B}"
+        up_rtf = await client.post(
+            "/api/v1/contracts/upload",
+            headers=headers,
+            files={"file": ("ERP导出合同.doc", rtf_bytes, "application/msword")},
+            data={"title": "ERP导出合同", "sync_convert": "true"},
+        )
+        assert up_rtf.status_code == 201, up_rtf.text
+        c_rtf = up_rtf.json()
+        created_ids.append(c_rtf["id"])
+        assert c_rtf["status"] == "ready", c_rtf.get("error_message")
+        assert c_rtf["page_count"] >= 1
+
+        # 4. 兼容把 OLE2 .doc 手动改后缀为 .docx 的误操作
+        up_renamed = await client.post(
+            "/api/v1/contracts/upload",
+            headers=headers,
+            files={"file": ("改后缀旧合同.docx", doc_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+            data={"title": "改后缀旧合同", "sync_convert": "true"},
+        )
+        assert up_renamed.status_code == 201, up_renamed.text
+        c_ren = up_renamed.json()
+        created_ids.append(c_ren["id"])
+        assert c_ren["status"] == "ready", c_ren.get("error_message")
+        assert c_ren["page_count"] >= 1
+    finally:
+        for cid in created_ids:
+            await client.delete(f"/api/v1/contracts/{cid}", headers=headers)

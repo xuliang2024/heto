@@ -3,19 +3,25 @@ import { AlertCircle, FileText, FileUp, Loader2, UploadCloud, X } from 'lucide-r
 import { api } from '../../api/client';
 import type { ContractItem } from '../../types/api';
 import { ModalPortal, useToast } from '../ui/Feedback';
-import { formatFileSize } from './contractData';
-
-const MAX_UPLOAD_BYTES = 30 * 1024 * 1024;
-const ALLOWED_FILE_RE = /\.(docx|pdf)$/i;
+import {
+  CONTRACT_ACCEPT,
+  CONTRACT_FILE_RE,
+  CONTRACT_MAX_BYTES,
+  extractDroppedFile,
+  formatFileSize,
+  getContractFileBadge,
+  isFileDragEvent,
+  setSafeCopyDropEffect,
+} from './contractData';
 
 function validateContractFile(f: File): string | null {
-  if (!ALLOWED_FILE_RE.test(f.name)) {
-    return '仅支持上传 .docx 或 .pdf 格式的合同文件';
+  if (!CONTRACT_FILE_RE.test(f.name)) {
+    return '仅支持上传 .doc、.docx 或 .pdf 格式的合同文件';
   }
   if (f.size === 0) {
     return '文件内容为空，请重新选择有效的合同文件';
   }
-  if (f.size > MAX_UPLOAD_BYTES) {
+  if (f.size > CONTRACT_MAX_BYTES) {
     return `文件大小为 ${formatFileSize(f.size)}，超出 30MB 上限`;
   }
   return null;
@@ -61,7 +67,7 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
     }
     setUploadError('');
     setFile(selected);
-    const derivedTitle = selected.name.replace(ALLOWED_FILE_RE, '').trim();
+    const derivedTitle = selected.name.replace(CONTRACT_FILE_RE, '').trim();
     if (!title.trim() || title === autoTitleRef.current) {
       setTitle(derivedTitle);
       autoTitleRef.current = derivedTitle;
@@ -80,7 +86,7 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
   }
 
   function hasDraggedFiles(e: React.DragEvent): boolean {
-    return Array.from(e.dataTransfer.types).includes('Files');
+    return isFileDragEvent(e.dataTransfer);
   }
 
   function handleDragEnter(e: React.DragEvent) {
@@ -97,7 +103,7 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
     e.preventDefault();
     e.stopPropagation();
     if (uploading) return;
-    e.dataTransfer.dropEffect = 'copy';
+    setSafeCopyDropEffect(e.dataTransfer);
   }
 
   function handleDragLeave(e: React.DragEvent) {
@@ -117,14 +123,18 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
     dragDepthRef.current = 0;
     setIsDragging(false);
     if (uploading) return;
-    const dropped = e.dataTransfer.files?.[0] || null;
+    const dropped = extractDroppedFile(e.dataTransfer);
+    if (!dropped) {
+      setUploadError('未能读取拖入的文件，请先保存到本地或点击选择文件');
+      return;
+    }
     applySelectedFile(dropped);
   }
 
   async function handleUpload(e: React.FormEvent) {
     e.preventDefault();
     if (!file) {
-      setUploadError('请先选择或拖入 .docx / .pdf 合同文件');
+      setUploadError('请先选择或拖入 .doc / .docx / .pdf 合同文件');
       return;
     }
     setUploadError('');
@@ -139,6 +149,10 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
         amount: amount.trim(),
       });
       await onRefresh();
+      if (created.status === 'failed') {
+        setUploadError(created.error_message || '文档转档失败，请确认文件未损坏或未加密');
+        return;
+      }
       onClose();
       showToast(`已上传并定版「${created.title}」，已载入盖章工作台`, 'success');
       onOpenStudio(created);
@@ -196,13 +210,13 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
               <label className="text-xs font-medium text-slate-700">
                 合同文件 <span className="text-red-500">*</span>
               </label>
-              <span className="text-[11px] text-slate-400">支持 .docx / .pdf · 上限 30MB</span>
+              <span className="text-[11px] text-slate-400">支持 .doc / .docx / .pdf · 上限 30MB</span>
             </div>
 
             <input
               ref={fileInputRef}
               type="file"
-              accept=".docx,.pdf"
+              accept={CONTRACT_ACCEPT}
               disabled={uploading}
               onChange={e => {
                 const f = e.target.files?.[0] || null;
@@ -252,6 +266,9 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
                 </p>
                 <div className="flex items-center gap-1.5 mt-2">
                   <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 text-[11px] font-medium font-mono">
+                    DOC
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-600 border border-blue-100 text-[11px] font-medium font-mono">
                     DOCX
                   </span>
                   <span className="px-2 py-0.5 rounded bg-red-50 text-red-600 border border-red-100 text-[11px] font-medium font-mono">
@@ -284,7 +301,7 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
                     </div>
                     <div className="flex items-center gap-2 mt-0.5 text-[11px] text-slate-500">
                       <span className="font-mono uppercase font-medium">
-                        {/\.pdf$/i.test(file.name) ? 'PDF' : 'DOCX'}
+                        {getContractFileBadge(file.name)}
                       </span>
                       <span className="text-slate-300">·</span>
                       <span className="font-mono">{formatFileSize(file.size)}</span>
@@ -310,6 +327,13 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
                     </button>
                   </div>
                 </div>
+              </div>
+            )}
+
+            {uploadError && (
+              <div className="mt-2.5 flex items-start gap-2 px-3 py-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200/80 text-xs">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
               </div>
             )}
           </div>
@@ -367,13 +391,6 @@ export function UploadContractDialog({ initialFile, onClose, onRefresh, onOpenSt
               />
             </div>
           </div>
-
-          {uploadError && (
-            <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg bg-red-50 text-red-700 border border-red-200/80 text-xs">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{uploadError}</span>
-            </div>
-          )}
         </form>
 
         {/* 固定吸底提交栏 */}

@@ -35,8 +35,20 @@ from app.services.converter.factory import convert_docx_to_pdf
 
 router = APIRouter(prefix="/contracts", tags=["合同台账与转档"])
 
-ALLOWED_EXTENSIONS = {".docx", ".pdf"}
+WORD_EXTENSIONS = {".doc", ".docx"}
+ALLOWED_EXTENSIONS = {".doc", ".docx", ".pdf"}
 MAX_UPLOAD_BYTES = 30 * 1024 * 1024  # 30MB
+OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+TEXT_DOC_PREFIXES = (
+    b"{\\rtf",
+    b"<?xml",
+    b"<!doctype html",
+    b"<html",
+    b"<meta",
+    b"<head",
+    b"mime-version:",
+    b"from:",
+)
 
 
 def build_signed_download_url(tenant_id: uuid.UUID, file_id: uuid.UUID, inline: bool = False) -> str:
@@ -138,7 +150,7 @@ async def _process_contract_conversion(tenant_id: uuid.UUID, contract_id: uuid.U
         try:
             raw = storage.get_bytes(tenant_id, src_file.storage_key)
             ext = Path(src_file.original_filename).suffix.lower()
-            if ext == ".docx":
+            if ext in WORD_EXTENSIONS:
                 pdf_bytes, _ = await convert_docx_to_pdf(raw, filename=src_file.original_filename)
             else:
                 pdf_bytes = raw
@@ -179,11 +191,34 @@ async def _process_contract_conversion(tenant_id: uuid.UUID, contract_id: uuid.U
             await db.commit()
 
 
+def _looks_like_text_doc(raw: bytes) -> bool:
+    head = raw[:512]
+    if head.startswith(b"\xef\xbb\xbf"):
+        head = head[3:]
+    elif head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            head = head.decode("utf-16", errors="ignore").encode("ascii", errors="ignore")
+        except Exception:
+            return False
+    stripped = head.lstrip().lower()
+    return stripped.startswith(TEXT_DOC_PREFIXES)
+
+
+def _default_mime_for_ext(ext: str) -> str:
+    if ext == ".pdf":
+        return "application/pdf"
+    if ext == ".doc":
+        return "application/msword"
+    return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
 def _validate_file_magic(ext: str, raw: bytes) -> None:
     if ext == ".pdf" and not raw.startswith(b"%PDF"):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件内容不是有效的 PDF 文档")
-    if ext == ".docx" and not raw.startswith(b"PK"):
+    if ext == ".docx" and not (raw.startswith(b"PK") or raw.startswith(OLE2_MAGIC)):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件内容不是有效的 DOCX 文档")
+    if ext == ".doc" and not (raw.startswith(OLE2_MAGIC) or raw.startswith(b"PK") or _looks_like_text_doc(raw)):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="文件内容不是有效的 DOC 文档")
 
 
 @router.get("", response_model=list[ContractOut])
@@ -268,7 +303,7 @@ async def upload_contract(
     filename = file.filename or "contract.pdf"
     ext = Path(filename).suffix.lower()
     if ext not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="仅支持上传 .docx 或 .pdf 合同文件")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="仅支持上传 .doc、.docx 或 .pdf 合同文件")
 
     raw = await file.read()
     if not raw or len(raw) > MAX_UPLOAD_BYTES:
@@ -298,7 +333,7 @@ async def upload_contract(
         contract_id=contract.id,
         stage="source",
         original_filename=filename,
-        mime_type=file.content_type or ("application/pdf" if ext == ".pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+        mime_type=file.content_type or _default_mime_for_ext(ext),
         storage_key=src_key,
         file_size=len(raw),
         sha256=sha256_hex(raw),

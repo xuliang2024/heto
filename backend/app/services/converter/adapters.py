@@ -15,6 +15,21 @@ import pymupdf
 from app.core.config import get_settings
 from app.services.converter.base import DocumentConverter
 
+_LIBREOFFICE_LOCK = asyncio.Lock()
+
+
+def _safe_word_ext(filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    return ext if ext in {".doc", ".docx"} else ".docx"
+
+
+def _word_mime(ext: str) -> str:
+    return (
+        "application/msword"
+        if ext == ".doc"
+        else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    )
+
 
 class CloudConverterAdapter(DocumentConverter):
     """线上生产首选：云端文档转码 API 适配器（腾讯云 CI / 阿里云 IMM / WPS 文档中台）。"""
@@ -27,11 +42,12 @@ class CloudConverterAdapter(DocumentConverter):
 
     async def convert_docx_to_pdf(self, docx_bytes: bytes, filename: str = "document.docx") -> bytes:
         s = get_settings()
+        ext = _safe_word_ext(filename)
         async with httpx.AsyncClient(timeout=45.0) as client:
             resp = await client.post(
                 s.CLOUD_CONVERTER_ENDPOINT,
                 headers={"Authorization": f"Bearer {s.CLOUD_CONVERTER_API_KEY}"},
-                files={"file": (filename, docx_bytes, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")},
+                files={"file": (filename, docx_bytes, _word_mime(ext))},
             )
             resp.raise_for_status()
             return resp.content
@@ -68,33 +84,35 @@ class LibreOfficeConverterAdapter(DocumentConverter):
         soffice = self._find_soffice()
         if not soffice:
             raise RuntimeError("LibreOffice (soffice) 不可用")
-        with tempfile.TemporaryDirectory(prefix="hetong_lo_") as tmp:
-            tmp_dir = Path(tmp)
-            in_path = tmp_dir / "input.docx"
-            in_path.write_bytes(docx_bytes)
-            proc = await asyncio.create_subprocess_exec(
-                soffice,
-                "--headless",
-                "--nologo",
-                "--nofirststartwizard",
-                "--convert-to",
-                "pdf",
-                "--outdir",
-                str(tmp_dir),
-                str(in_path),
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            try:
-                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=35.0)
-            except asyncio.TimeoutError as exc:
-                proc.kill()
-                raise RuntimeError("LibreOffice 转 PDF 超时") from exc
+        ext = _safe_word_ext(filename)
+        async with _LIBREOFFICE_LOCK:
+            with tempfile.TemporaryDirectory(prefix="hetong_lo_") as tmp:
+                tmp_dir = Path(tmp)
+                in_path = tmp_dir / f"input{ext}"
+                in_path.write_bytes(docx_bytes)
+                proc = await asyncio.create_subprocess_exec(
+                    soffice,
+                    "--headless",
+                    "--nologo",
+                    "--nofirststartwizard",
+                    "--convert-to",
+                    "pdf",
+                    "--outdir",
+                    str(tmp_dir),
+                    str(in_path),
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                try:
+                    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=35.0)
+                except asyncio.TimeoutError as exc:
+                    proc.kill()
+                    raise RuntimeError("LibreOffice 转 PDF 超时") from exc
 
-            out_pdf = tmp_dir / "input.pdf"
-            if proc.returncode != 0 or not out_pdf.exists():
-                raise RuntimeError(f"LibreOffice 转换失败: {stderr.decode(errors='ignore')}")
-            return out_pdf.read_bytes()
+                out_pdf = tmp_dir / "input.pdf"
+                if proc.returncode != 0 or not out_pdf.exists():
+                    raise RuntimeError(f"LibreOffice 转换失败: {stderr.decode(errors='ignore')}")
+                return out_pdf.read_bytes()
 
 
 def _iter_block_items(doc: Document):
@@ -307,12 +325,44 @@ class LocalChromeDocxConverter(DocumentConverter):
     def is_available(self) -> bool:
         return self._find_chrome() is not None
 
+    async def _normalize_to_docx(self, raw_bytes: bytes, filename: str) -> bytes:
+        if raw_bytes.startswith(b"PK"):
+            return raw_bytes
+        textutil = shutil.which("textutil")
+        if not textutil:
+            raise RuntimeError("当前本地兜底引擎仅支持 .docx，转换 .doc 请安装 LibreOffice 或配置云文档转换 API")
+        ext = _safe_word_ext(filename)
+        with tempfile.TemporaryDirectory(prefix="hetong_tu_") as tmp:
+            tmp_dir = Path(tmp)
+            in_path = tmp_dir / f"input{ext}"
+            out_path = tmp_dir / "output.docx"
+            in_path.write_bytes(raw_bytes)
+            proc = await asyncio.create_subprocess_exec(
+                textutil,
+                "-convert",
+                "docx",
+                "-output",
+                str(out_path),
+                str(in_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=20.0)
+            except asyncio.TimeoutError as exc:
+                proc.kill()
+                raise RuntimeError("textutil 转换 .doc 超时") from exc
+            if proc.returncode != 0 or not out_path.exists():
+                raise RuntimeError(f"textutil 转换 .doc 失败: {stderr.decode(errors='ignore')}")
+            return out_path.read_bytes()
+
     async def convert_docx_to_pdf(self, docx_bytes: bytes, filename: str = "document.docx") -> bytes:
         chrome = self._find_chrome()
         if not chrome:
             raise RuntimeError("未找到 Google Chrome，请安装 LibreOffice 或配置云文档转换 API")
 
-        html_str = _docx_to_clean_html(docx_bytes)
+        normalized_docx = await self._normalize_to_docx(docx_bytes, filename)
+        html_str = _docx_to_clean_html(normalized_docx)
         with tempfile.TemporaryDirectory(prefix="hetong_chrome_") as tmp:
             tmp_dir = Path(tmp)
             html_path = tmp_dir / "contract.html"
